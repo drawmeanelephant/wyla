@@ -1,6 +1,36 @@
 import Foundation
 import GRDB
 
+public struct ActivationSnapshot: Sendable {
+    public let activations: [Activation]
+    public let inserted: [Activation]
+    public let latestID: Int64
+}
+
+extension EventStore {
+    /// Reads the viewer's history and identifies new insertions from the same database snapshot.
+    /// Activation rows are inserted with increasing IDs and updated in place, even when an
+    /// activation is published late. Pass nil on the first read to treat all rows as history.
+    public func activationSnapshot(after lastID: Int64?) throws -> ActivationSnapshot {
+        try pool.read { db in
+            let rows = try Row.fetchCursor(db, sql: "SELECT * FROM activations ORDER BY start_us, sensor, client")
+            var activations: [Activation] = []
+            var inserted: [Activation] = []
+            var latestID = lastID ?? 0
+            while let row = try rows.next() {
+                let id: Int64 = row["id"]
+                let activation = try Activation(row: row)
+                activations.append(activation)
+                if let lastID, id > lastID {
+                    inserted.append(activation)
+                }
+                latestID = max(latestID, id)
+            }
+            return ActivationSnapshot(activations: activations, inserted: inserted, latestID: latestID)
+        }
+    }
+}
+
 enum StoreError: Error, Equatable {
     case unknownValue(column: String, value: String)
 }
