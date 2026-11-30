@@ -46,6 +46,38 @@ private struct Recorded {
     #expect(try temporary.store.openActivations().isEmpty)
 }
 
+@Test func activationSnapshotReportsLateInsertionsOnlyOnce() throws {
+    let temporary = try TemporaryStore()
+    let store = temporary.store
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let recorder = try Recorder(store: store, startingAt: start)
+    let empty = try store.activationSnapshot(after: nil)
+    #expect(empty.activations.isEmpty)
+    try recorder.record(.hardware(HardwareChange(time: start, sensor: .microphone, device: "Mic", isRunning: true)))
+    try recorder.record(
+        .indicator(
+            LogEvent(
+                timestamp: start.addingTimeInterval(1), message: #"Active activity attributions changed to ["cam:com.apple.PhotoBooth"]"#,
+                entryID: "1")))
+
+    let first = try store.activationSnapshot(after: empty.latestID)
+    #expect(first.inserted.map(\.sensor) == [.camera])
+    let history = try store.activationSnapshot(after: nil)
+    #expect(history.activations == first.activations)
+    #expect(history.inserted.isEmpty)
+
+    try recorder.advance(to: start.addingTimeInterval(4))
+    let late = try store.activationSnapshot(after: history.latestID)
+    #expect(late.activations.map(\.sensor) == [.microphone, .camera])
+    #expect(late.inserted.map(\.start) == [start])
+
+    let end = start.addingTimeInterval(5)
+    try recorder.record(.hardware(HardwareChange(time: end, sensor: .microphone, device: "Mic", isRunning: false)))
+    let reloaded = try store.activationSnapshot(after: late.latestID)
+    #expect(reloaded.activations.first?.end == end)
+    #expect(reloaded.inserted.isEmpty)
+}
+
 @Test func storedAppsCarryTheirResolvedFields() throws {
     let recorded = try Recorded()
     let apps = try recorded.temporary.store.apps()

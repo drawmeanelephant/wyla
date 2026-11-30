@@ -3,18 +3,10 @@ import UserNotifications
 import WylaCore
 
 /// Posts "first use" alerts for activations the store reloads, from the app's own bundle
-/// identity (the agent's notifications show as its binary, not the app). Alerts track which
-/// activations they already reported so a run only reports new ones; activations backfilled or
-/// published late are labelled with their real time instead of read as live, and unattributed
-/// alerts are rate limited so a noisy sensor can't spam.
+/// identity (the agent's notifications show as its binary, not the app). Backfilled or late
+/// activations are labelled with their real time, and unattributed alerts are rate limited.
 @MainActor
 final class Alerts {
-    /// Activations already reported, by `Activation.id` (sensor/client/start). Gating on the
-    /// start time instead would drop an activation published late — an unattributed use, for
-    /// example, which surfaces a few seconds after it starts — because another activation may
-    /// have advanced the cutoff past its start.
-    private var seen: Set<String> = []
-    private var primed = false
     private var lastUnattributedAlert = Date.distantPast
     private let notified: UNUserNotificationCenter
 
@@ -23,24 +15,15 @@ final class Alerts {
         notified.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func report(on activations: [Activation], settings: Settings) {
-        // The first read is history, not news: everything already recorded is remembered as
-        // seen, and only activations added later can be new to the user. `seen` updates even
-        // with notifications off, so a use from the off period doesn't alert on reenable.
-        guard primed else {
-            primed = true
-            seen.formUnion(activations.map(\.id))
-            return
-        }
+    func report(on inserted: [Activation], among activations: [Activation], settings: Settings) {
+        guard settings.notificationsEnabled, !inserted.isEmpty else { return }
         // First use of a sensor by an app is the earliest activation it has on record.
         var earliest: [String: Date] = [:]
         for activation in activations {
             let key = "\(activation.sensor.rawValue)/\(activation.client ?? "")"
             earliest[key] = min(earliest[key] ?? .distantFuture, activation.start)
         }
-        for activation in activations where !seen.contains(activation.id) {
-            seen.insert(activation.id)
-            guard settings.notificationsEnabled else { continue }
+        for activation in inserted {
             let firstUse =
                 activation.client != nil
                 && earliest["\(activation.sensor.rawValue)/\(activation.client ?? "")"] == activation.start

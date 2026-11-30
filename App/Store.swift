@@ -46,6 +46,7 @@ final class Store {
     /// trailing reload, so heartbeat writes don't queue up merge work.
     private var reloadInFlight = false
     private let alerts = Alerts()
+    private var lastActivationID: Int64?
     private var reloadPending = false
 
     /// The agent heartbeats every 30 s while idle and every 5 s while an activation is open, so a
@@ -98,7 +99,7 @@ final class Store {
 
     /// What one read of the database produces. Sendable so it can cross back to the main actor.
     private struct Snapshot: Sendable {
-        let activations: [Activation]
+        let activity: ActivationSnapshot
         let sessions: [Session]
         let apps: [String: StoredApp]
         let requests: [TCCSummary]
@@ -123,13 +124,14 @@ final class Store {
         }
         reloadInFlight = true
         let mergeWindow = settings.mergeWindow
+        let lastActivationID = lastActivationID
         Task.detached { [weak self] in
             let snapshot: Snapshot
             do {
-                let activations = try store.activations()
+                let activity = try store.activationSnapshot(after: lastActivationID)
                 snapshot = Snapshot(
-                    activations: activations,
-                    sessions: SessionMerger.merge(activations, window: mergeWindow),
+                    activity: activity,
+                    sessions: SessionMerger.merge(activity.activations, window: mergeWindow),
                     apps: Dictionary(try store.apps().map { ($0.client, $0) }, uniquingKeysWith: { first, _ in first }),
                     requests: try store.tccRequestTotals(),
                     heartbeat: try store.lastHeartbeat())
@@ -145,13 +147,15 @@ final class Store {
         reloadInFlight = false
         switch result {
         case .success(let snapshot):
-            activations = snapshot.activations
+            activations = snapshot.activity.activations
             sessions = snapshot.sessions
             apps = snapshot.apps
             requests = snapshot.requests
             lastHeartbeat = snapshot.heartbeat
             loadError = nil
-            alerts.report(on: snapshot.activations, settings: settings)
+            // Advance even with notifications off so re-enabling them won't replay those uses.
+            lastActivationID = snapshot.activity.latestID
+            alerts.report(on: snapshot.activity.inserted, among: activations, settings: settings)
             refreshLiveness()
         case .failure(let error):
             loadError = error.localizedDescription
