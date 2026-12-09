@@ -9,7 +9,7 @@ let package = Package(
     ],
     dependencies: [
         // SQLite wrapper for the event store. Pinned exactly; Dependabot proposes updates.
-        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.0")
+        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1")
     ],
     targets: [
         .target(name: "WylaCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
